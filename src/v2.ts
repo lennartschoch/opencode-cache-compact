@@ -47,6 +47,7 @@ async function waitForSummary(
   ctx: Ctx,
   sessionID: string,
   prompt: string,
+  minIndex = 0,
   timeoutMs = 120_000,
 ): Promise<SummaryReply> {
   const deadline = Date.now() + timeoutMs
@@ -54,7 +55,7 @@ async function waitForSummary(
     try {
       const list = await readContext(ctx, sessionID)
       let boundary = -1
-      for (let i = list.length - 1; i >= 0; i--) {
+      for (let i = list.length - 1; i >= minIndex; i--) {
         if (list[i]?.type === "user" && list[i]?.text === prompt) {
           boundary = i
           break
@@ -105,8 +106,17 @@ export function createV2(options: CacheCompactOptions = {}): V2.Plugin {
         },
 
         async summarize(sessionID, prompt) {
+          // Snapshot the context length BEFORE queueing the prompt so a backward
+          // text match can only land on the new turn (index >= baseline), never an
+          // identical summary prompt from an earlier trip in the same session.
+          let baseline = 0
+          try {
+            baseline = (await readContext(ctx, sessionID)).length
+          } catch {
+            /* baseline unavailable; fall back to 0 (pre-patch behavior) */
+          }
           await promptText(ctx, sessionID, prompt)
-          return await waitForSummary(ctx, sessionID, prompt)
+          return await waitForSummary(ctx, sessionID, prompt, baseline)
         },
 
         async sendText(sessionID, text) {
